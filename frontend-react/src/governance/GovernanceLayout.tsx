@@ -1,17 +1,13 @@
-import { useState, type FormEvent } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
-import { errorMessage } from '../api/client'
 import { useTranslation } from '../i18n/context'
 import { useGovAuth } from './authState'
-import { Field } from './ui'
 
 export default function GovernanceLayout() {
   const { t } = useTranslation()
-  const { user, checking, unreachable, signOut, can } = useGovAuth()
+  const { user, checking, unreachable, can } = useGovAuth()
 
   if (checking) return <div className="panel text-sm text-cyber-muted" role="status">{t('gov.loading')}</div>
-  if (unreachable) return <Unreachable code={unreachable} />
-  if (!user) return <SignIn />
+  if (unreachable || !user) return <Unreachable code={unreachable ?? 'network'} />
 
   const links = [
     { to: '/governance', label: t('gov.nav.posture'), end: true },
@@ -35,58 +31,8 @@ export default function GovernanceLayout() {
             </NavLink>
           ))}
         </nav>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-cyber-muted truncate max-w-[220px]" title={user.email}>{user.email}</span>
-          <span className="badge-info gov-badge">{t(`gov.role.${user.role}`)}</span>
-          <button onClick={signOut} className="btn-ghost text-sm px-3 py-1.5">{t('gov.signOut')}</button>
-        </div>
       </div>
       <Outlet />
-    </div>
-  )
-}
-
-function SignIn() {
-  const { t } = useTranslation()
-  const { signIn } = useGovAuth()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      await signIn(email, password)
-    } catch (err) {
-      setError(errorMessage(err, t))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="max-w-md mx-auto mt-10">
-      <form onSubmit={submit} className="panel space-y-5" aria-labelledby="gov-signin-title">
-        <div>
-          <h1 id="gov-signin-title" className="text-lg font-semibold text-cyber-text">{t('gov.signIn.title')}</h1>
-          <p className="text-sm text-cyber-muted mt-1 leading-relaxed">{t('gov.signIn.body')}</p>
-        </div>
-        <Field label={t('gov.signIn.email')} htmlFor="gov-email">
-          <input id="gov-email" type="email" autoComplete="username" required value={email}
-            onChange={e => setEmail(e.target.value)} className="input-field" />
-        </Field>
-        <Field label={t('gov.signIn.password')} htmlFor="gov-password">
-          <input id="gov-password" type="password" autoComplete="current-password" required value={password}
-            onChange={e => setPassword(e.target.value)} className="input-field" />
-        </Field>
-        {error && <p className="text-sm text-cyber-danger" role="alert">{error}</p>}
-        <button type="submit" disabled={busy} className="btn-primary w-full">
-          {busy ? t('gov.signIn.busy') : t('gov.signIn.submit')}
-        </button>
-      </form>
     </div>
   )
 }

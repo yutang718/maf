@@ -8,10 +8,6 @@ from cryptography.fernet import Fernet
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ.setdefault("GOVERN_MASTER_KEY", Fernet.generate_key().decode())
-os.environ.setdefault("GOVERN_JWT_SECRET", "test-secret-test-secret-test-secret-1234")
-os.environ["GOVERN_COOKIE_SECURE"] = "false"
-os.environ["GOVERN_BOOTSTRAP_ADMIN_EMAIL"] = "admin@example.com"
-os.environ["GOVERN_BOOTSTRAP_ADMIN_PASSWORD"] = "correct-horse-battery"
 
 
 @pytest.fixture
@@ -46,13 +42,6 @@ def client(db_url):
         yield c
 
 
-def login(client, email="admin@example.com", password="correct-horse-battery"):
-    r = client.post("/api/v1/governance/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
-    return r
-
-
 @pytest.fixture
 def admin(client):
-    login(client)
     return client

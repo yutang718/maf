@@ -11,7 +11,7 @@ const STYLE = { pending: 'badge-warn', approved: 'badge-safe', rejected: 'badge-
 export default function ExceptionsPage() {
   const { t, lang } = useTranslation()
   const l = useL10n()
-  const { can, user } = useGovAuth()
+  const { can } = useGovAuth()
   const { data, error, loading, reload } = useLoad(() => govApi.exceptions(), [])
   const [actionError, setActionError] = useState('')
 
@@ -46,13 +46,10 @@ export default function ExceptionsPage() {
             </p>
             {can('admin') && (
               <div className="flex gap-2">
-                {x.status === 'pending' && x.requested_by !== user?.email && <>
+                {x.status === 'pending' && <>
                   <button className="btn-ghost text-sm px-3 py-1.5" onClick={() => act(() => govApi.decideException(x.id, true))}>{t('gov.exc.approve')}</button>
                   <button className="btn-ghost text-sm px-3 py-1.5" onClick={() => act(() => govApi.decideException(x.id, false))}>{t('gov.exc.reject')}</button>
                 </>}
-                {x.status === 'pending' && x.requested_by === user?.email && (
-                  <span className="text-xs text-cyber-muted self-center">{t('gov.exc.ownRequest')}</span>
-                )}
                 {(x.status === 'approved' || x.status === 'pending') && (
                   <button className="btn-ghost text-sm px-3 py-1.5" onClick={() => act(() => govApi.revokeException(x.id))}>{t('gov.exc.revoke')}</button>
                 )}

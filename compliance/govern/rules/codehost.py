@@ -92,15 +92,33 @@ def gitlab_classify(e) -> tuple[str, str, str] | None:
     return None
 
 
+MEMBERSHIP_SEVERITY = {"admin": "critical", "Owner": "high", "Maintainer": "medium"}
+
+
+def _membership_alert(e) -> AlertDraft:
+    d = e.data
+    role = d["role"]
+    if d["scope"] == "admin":
+        en, zh = f"Instance administrator granted: {d['username']}", f"授予了实例管理员权限：{d['username']}"
+    else:
+        en = f"{role} access granted to {d['username']} on {d['where']} (was {d['previous']})"
+        zh = f"{d['username']} 在 {d['where']} 获得 {role} 权限（原为 {d['previous']}）"
+    return AlertDraft("gitlab.risky_operation", MEMBERSHIP_SEVERITY.get(role, "medium"), en, zh, e.occurred_at,
+                      f"gitlab.grant:{e.connector_id}:{e.external_id}", d["username"], dict(d))
+
+
 @rule("gitlab.risky_operation", "gitlab",
       title={"en": "Risky GitLab operation", "zh": "GitLab 风险操作"},
       description={"en": "Admin, Owner or Maintainer granted; visibility made public/internal; projects deleted or "
-                         "transferred; branch protection removed; 2FA requirement turned off. Matched on audit event "
-                         "details; verify against your GitLab version's event names.",
+                         "transferred; branch protection removed; 2FA requirement turned off. Premium reads audit "
+                         "events; on CE, grants are found by comparing memberships between collections.",
                    "zh": "授予管理员、Owner 或 Maintainer；可见性改为公开/内部；项目被删除或转移；分支保护被移除；"
-                         "关闭 2FA 要求。按审计事件详情匹配，请对照所用 GitLab 版本的事件名称确认。"})
+                         "关闭 2FA 要求。Premium 读取审计事件；CE 版通过比对相邻两次采集的成员关系发现授权变化。"})
 def gitlab_risky(ctx, events):
     for e in events:
+        if e.kind == "gitlab.membership":
+            yield _membership_alert(e)
+            continue
         if e.kind != "gitlab.audit":
             continue
         hit = gitlab_classify(e)

@@ -8,8 +8,6 @@ export interface GovUser {
   email: string
   name: string
   role: Role
-  active: boolean
-  last_login_at: string | null
 }
 
 export type ControlStatus =
@@ -222,6 +220,13 @@ export interface PostureItem {
   new: number
   resolved: number
   oldest_days: number | null
+  default_owner: string
+  owner: string | null
+  owner_name: string
+  owner_title: string
+  priority: Severity
+  priority_changed: boolean
+  note: string
 }
 
 export interface PostureDomain {
@@ -272,6 +277,26 @@ export interface SlaMetrics {
   trend: { at: string; open: number | null }[]
 }
 
+export interface TriagePerson {
+  id: string
+  name: string
+  title: string
+  /** Used to @mention the owner in Teams. */
+  email?: string
+}
+
+export interface TriageOverride {
+  owner?: string
+  priority?: Severity
+  note?: string
+}
+
+export interface TriageSettings {
+  people: TriagePerson[]
+  items: Record<string, TriageOverride>
+  catalog: { code: string; domain: L10n; title: L10n; severity: Severity | null; owner: string }[]
+}
+
 export interface NotifySettings {
   enabled: boolean
   weekday: number
@@ -279,6 +304,14 @@ export interface NotifySettings {
   timezone: string
   base_url: string
   realtime_critical: boolean
+  reports: Record<ReportKey, { enabled: boolean; lang: 'zh' | 'en' }>
   webhook_set: boolean
-  state: { last_sent_at: string | null; last_error: string }
+  webhooks_set: Record<ReportKey, boolean>
+  state: {
+    last_sent_at: string | null
+    last_error: string
+    reports?: Partial<Record<ReportKey, { last_sent_at?: string | null; last_error?: string }>>
+  }
 }
+
+export type ReportKey = 'gitlab' | 'm365' | 'purview'

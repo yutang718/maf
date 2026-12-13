@@ -139,3 +139,30 @@ def test_control_status_rolls_up_checks_evidence_and_exceptions(db):
     assert {x.check_id: x.status for x in st.checks}["github.org_2fa_required"] == "accepted"
     summary = summarise(evaluate(db, "iso27001"))
     assert summary["total"] == 93 and 0 <= summary["score"] <= 100
+
+
+def test_interrupted_run_is_reclaimed(db):
+    from datetime import timedelta
+    from sqlalchemy import select
+    from govern import worker
+    from govern.connectors.base import Collected
+    from govern.engine.collector import STALE_RUN, run_connector
+    from govern.models import CollectionRun, Connector
+    from govern.timeutil import utcnow
+    c = Connector(kind="github", name="g", config={}, running_since=utcnow() - STALE_RUN - timedelta(minutes=1))
+    db.add(c)
+    db.flush()
+    db.add(CollectionRun(connector_id=c.id, status="running"))
+    db.commit()
+    assert c.id in worker.due_connectors()
+
+    class Fake:
+        def collect(self):
+            return Collected(facts={})
+
+        def close(self):
+            pass
+    run_connector(db, c.id, lambda row: Fake())
+    runs = {r.id: r for r in db.scalars(select(CollectionRun).where(CollectionRun.connector_id == c.id))}
+    old, new = sorted(runs.values(), key=lambda r: r.id)
+    assert old.status == "error" and "interrupted" in old.error and new.status != "running"

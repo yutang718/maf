@@ -1,78 +1,33 @@
-"""Passwords, session tokens, and the role gate used by every route."""
-from datetime import datetime, timedelta, timezone
+"""The local operator and the role gate used by every route.
 
-import bcrypt
-import jwt
-from fastapi import Depends, HTTPException, Request, status
+The service runs on one person's machine, so there is no sign-in: every request acts as a
+single built-in admin. The role gate stays so routes still declare what they need.
+"""
+from fastapi import Depends, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from govern.config import get_settings
 from govern.db import get_db
 from govern.models import AuditEntry, User
 
-COOKIE_NAME = "govern_session"
-ROLE_RANK = {"viewer": 0, "auditor": 1, "admin": 2}
-MIN_PASSWORD_LENGTH = 12
+LOCAL_EMAIL = "local"
 
 
-def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    try:
-        return bcrypt.checkpw(password.encode(), password_hash.encode())
-    except ValueError:
-        return False
-
-
-# Spent on unknown emails so a login doesn't reveal which accounts exist by timing.
-_DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
-
-
-def check_password_strength(password: str) -> None:
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(422,
-                            f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
-
-
-def _jwt_secret() -> str:
-    secret = get_settings().JWT_SECRET
-    if not secret:
-        raise RuntimeError("GOVERN_JWT_SECRET is not set")
-    return secret
-
-
-def issue_token(user: User) -> str:
-    now = datetime.now(timezone.utc)
-    claims = {
-        "sub": str(user.id),
-        "role": user.role,
-        "iat": now,
-        "exp": now + timedelta(minutes=get_settings().SESSION_MINUTES),
-    }
-    return jwt.encode(claims, _jwt_secret(), algorithm="HS256")
-
-
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in")
-    try:
-        claims = jwt.decode(token, _jwt_secret(), algorithms=["HS256"])
-    except jwt.PyJWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired; sign in again")
-    user = db.get(User, int(claims["sub"]))
-    # Re-read the role from the database so a demotion or deactivation applies at once.
-    if user is None or not user.active:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account disabled")
+def local_user(db: Session) -> User:
+    user = db.scalar(select(User).where(User.email == LOCAL_EMAIL))
+    if user is None:
+        user = User(email=LOCAL_EMAIL, name="Local operator", role="admin", password_hash="")
+        db.add(user)
+        db.commit()
     return user
+
+
+def current_user(db: Session = Depends(get_db)) -> User:
+    return local_user(db)
 
 
 def require_role(minimum: str):
     def dependency(user: User = Depends(current_user)) -> User:
-        if ROLE_RANK[user.role] < ROLE_RANK[minimum]:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires the {minimum} role")
         return user
     return dependency
 

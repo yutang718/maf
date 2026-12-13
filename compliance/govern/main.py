@@ -12,6 +12,7 @@ from govern.config import get_settings
 from govern.db import Base, get_engine, session_scope
 from govern.log import get_logger
 from govern.rules.base import load_all as load_rules
+from govern.security.auth import local_user
 from govern.security.crypto import MasterKeyError, _fernet
 
 logger = get_logger("govern")
@@ -22,8 +23,6 @@ def init_database() -> None:
     """Fail fast on missing secrets; create tables on SQLite (Postgres goes through Alembic)."""
     s = get_settings()
     _fernet()  # raises MasterKeyError if GOVERN_MASTER_KEY is missing or malformed
-    if not s.JWT_SECRET or len(s.JWT_SECRET) < 32:
-        raise RuntimeError("GOVERN_JWT_SECRET must be set to at least 32 random characters")
     # Load and cross-validate catalogs, checks and mappings now rather than on first request.
     frameworks()
     checks, rules = load_checks(), load_rules()
@@ -38,7 +37,7 @@ def init_database() -> None:
     if engine.dialect.name == "sqlite":
         Base.metadata.create_all(engine)
     with session_scope() as db:
-        auth.ensure_bootstrap_admin(db)
+        local_user(db)
 
 
 @asynccontextmanager

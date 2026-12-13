@@ -45,6 +45,10 @@ def run_connector(db: Session, connector_id: int, factory: SourceFactory = defau
         logger.info(f"connector {connector_id} is already running; skipped")
         return None
     row = db.get(Connector, connector_id)
+    # Holding the claim means no other run of this connector is alive; close any its worker left behind.
+    for stale in db.scalars(select(CollectionRun).where(CollectionRun.connector_id == row.id,
+                                                        CollectionRun.status == "running")):
+        stale.status, stale.finished_at, stale.error = "error", utcnow(), "interrupted: the worker stopped mid-run"
     run = CollectionRun(connector_id=row.id)
     db.add(run)
     db.commit()

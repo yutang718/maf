@@ -20,25 +20,16 @@ export function GovAuthProvider({ children }: { children: ReactNode }) {
     .catch(e => {
       setUser(null)
       const status = axios.isAxiosError(e) ? e.response?.status : undefined
-      setUnreachable(status === 401 ? null : String(status ?? 'network'))
+      setUnreachable(String(status ?? 'network'))
     })
     .finally(() => setChecking(false)), [])
 
   useEffect(() => { refresh() }, [refresh])
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    setUser(await govApi.login(email, password))
-    setUnreachable(null)
-  }, [])
-
-  const signOut = useCallback(async () => {
-    try { await govApi.logout() } finally { setUser(null) }
-  }, [])
-
   const can = useCallback((role: Role) => !!user && RANK[user.role] >= RANK[role], [user])
 
   return (
-    <GovAuthContext.Provider value={{ user, checking, unreachable, signIn, signOut, can, refresh }}>
+    <GovAuthContext.Provider value={{ user, checking, unreachable, can, refresh }}>
       {children}
     </GovAuthContext.Provider>
   )

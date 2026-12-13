@@ -80,6 +80,7 @@ class PostureItem:
     check: str | None  # an automated check, or
     rule: str | None  # an alert rule whose open alerts are the findings
     sla: bool  # check status comes from overdue findings rather than the check itself
+    owner: str = "admin"  # default owner role, one of OWNER_ROLES
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,11 @@ class PostureDomain:
     source: str
     name: dict[str, str]
     items: tuple[PostureItem, ...]
+    report: str = ""  # the weekly report this domain is part of, one of REPORTS
+
+
+OWNER_ROLES = ("admin", "dev", "m365", "purview")
+REPORTS = ("gitlab", "m365", "purview")
 
 
 @lru_cache
@@ -103,8 +109,14 @@ def posture() -> tuple[PostureDomain, ...]:
             codes.add(it["code"])
             if bool(it.get("check")) == bool(it.get("rule")):
                 raise ValueError(f"posture.yaml: {it['code']} needs exactly one of check or rule")
-            items.append(PostureItem(it["code"], it.get("check"), it.get("rule"), bool(it.get("sla"))))
-        domains.append(PostureDomain(d["id"], d["source"], d["name"], tuple(items)))
+            owner = it.get("owner", d.get("owner", "admin"))
+            if owner not in OWNER_ROLES:
+                raise ValueError(f"posture.yaml: {it['code']} owner must be one of {OWNER_ROLES}")
+            items.append(PostureItem(it["code"], it.get("check"), it.get("rule"), bool(it.get("sla")), owner))
+        report = d.get("report", d["source"])
+        if report not in REPORTS:
+            raise ValueError(f"posture.yaml: {d['id']} report must be one of {REPORTS}")
+        domains.append(PostureDomain(d["id"], d["source"], d["name"], tuple(items), report))
     return tuple(domains)
 
 

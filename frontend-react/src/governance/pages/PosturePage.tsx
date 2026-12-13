@@ -78,12 +78,15 @@ export default function PosturePage() {
 }
 
 const PROBLEM = new Set<PostureStatus>(['fail', 'partial', 'error'])
+const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
 
 function DomainSection({ domain, show }: { domain: PostureDomain; show: Show }) {
   const { t } = useTranslation()
   const l = useL10n()
   const [open, setOpen] = useState<string | null>(null)
+  // Problems first, then by priority after local adjustments.
   const items = domain.items.filter(i => show === 'all' || PROBLEM.has(i.status) || i.open > 0)
+    .sort((a, b) => Number(!PROBLEM.has(a.status)) - Number(!PROBLEM.has(b.status)) || RANK[a.priority] - RANK[b.priority])
   return (
     <section className="panel-sm p-0 overflow-hidden" aria-labelledby={`dom-${domain.id}`}>
       <div className="px-5 py-3 border-b border-cyber-border/40 flex items-center justify-between gap-3 flex-wrap">
@@ -105,8 +108,17 @@ function DomainSection({ domain, show }: { domain: PostureDomain; show: Show }) 
                 <span className="flex-1 min-w-[220px]">
                   <span className="block text-sm text-cyber-text">{l(i.title)}</span>
                   {i.summary && <span className="block text-xs text-cyber-muted mt-0.5">{l(i.summary)}</span>}
+                  {i.priority_changed && (
+                    <span className="block text-xs text-cyber-muted mt-0.5">
+                      {t('gov.posture.priorityChanged', { from: t(`gov.severity.${i.severity}`), to: t(`gov.severity.${i.priority}`) })}
+                      {i.note && ` · ${i.note}`}
+                    </span>
+                  )}
                 </span>
-                <SeverityBadge severity={i.severity} />
+                <span className="text-xs text-cyber-muted w-28 truncate" title={i.owner_title}>
+                  {i.owner_name || i.owner_title || t('gov.posture.unassigned')}
+                </span>
+                <SeverityBadge severity={i.priority} />
                 <ItemStatus item={i} />
                 <span className="text-xs text-cyber-muted w-40 text-right">
                   {i.open > 0 && t('gov.posture.openCount', { n: i.open })}

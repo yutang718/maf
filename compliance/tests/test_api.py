@@ -1,55 +1,13 @@
 from datetime import date, timedelta
 
-from tests.conftest import login
-
 API = "/api/v1/governance"
 
 
-def make_user(client, email, role, password="a-long-enough-password"):
-    r = client.post(f"{API}/users", json={"email": email, "role": role, "password": password})
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-def switch(client, email, password="a-long-enough-password"):
-    client.post(f"{API}/auth/logout")
-    login(client, email, password)
-
-
-def test_requires_sign_in(client):
-    assert client.get(f"{API}/overview").status_code == 401
-    assert client.get(f"{API}/health").status_code == 200
-
-
-def test_login_lockout(client):
-    for _ in range(5):
-        assert client.post(f"{API}/auth/login", json={"email": "admin@example.com", "password": "nope"}).status_code == 401
-    r = client.post(f"{API}/auth/login", json={"email": "admin@example.com", "password": "correct-horse-battery"})
-    assert r.status_code == 429
-    log_unknown = client.post(f"{API}/auth/login", json={"email": "who@example.com", "password": "x"})
-    assert log_unknown.status_code == 401 and log_unknown.json()["detail"] == "Email or password is wrong"
-
-
-def test_session_cookie_is_httponly_and_strict(client):
-    r = login(client)
-    cookie = r.headers["set-cookie"].lower()
-    assert "httponly" in cookie and "samesite=strict" in cookie
-
-
-def test_roles_are_enforced(admin):
-    make_user(admin, "viewer@example.com", "viewer")
-    switch(admin, "viewer@example.com")
-    assert admin.get(f"{API}/overview").status_code == 200
-    assert admin.get(f"{API}/connectors").status_code == 200
-    assert admin.post(f"{API}/connectors", json={"kind": "github", "name": "x"}).status_code == 403
-    assert admin.get(f"{API}/audit-log").status_code == 403
-    assert admin.get(f"{API}/users").status_code == 403
-
-
-def test_last_admin_cannot_be_removed(admin):
-    me = admin.get(f"{API}/auth/me").json()
-    r = admin.patch(f"{API}/users/{me['id']}", json={"role": "viewer"})
-    assert r.status_code == 400
+def test_no_sign_in_needed(client):
+    me = client.get(f"{API}/auth/me").json()
+    assert me["email"] == "local" and me["role"] == "admin"
+    assert client.get(f"{API}/overview").status_code == 200
+    assert client.post(f"{API}/auth/login", json={"email": "x", "password": "y"}).status_code in (404, 405)
 
 
 def test_connector_secrets_are_write_only(admin):
@@ -119,14 +77,10 @@ def test_evidence_upload_and_download(admin):
     assert bad.status_code == 415
 
 
-def test_exceptions_need_a_second_person(admin):
+def test_exceptions(admin):
     body = {"check_id": "github.org_2fa_required", "reason": "Vendor accounts migrate to SSO in Q1",
             "expires_on": (date.today() + timedelta(days=60)).isoformat()}
     x = admin.post(f"{API}/exceptions", json=body).json()
-    assert admin.post(f"{API}/exceptions/{x['id']}/decision", json={"approve": True}).status_code == 403
-
-    make_user(admin, "admin2@example.com", "admin")
-    switch(admin, "admin2@example.com")
     r = admin.post(f"{API}/exceptions/{x['id']}/decision", json={"approve": True})
     assert r.status_code == 200 and r.json()["status"] == "approved"
 
@@ -150,6 +104,6 @@ def test_alert_triage(admin, db_url):
     assert a["title"]["zh"] == "仓库被删除" and a["rule"]["en"] == "Risky GitHub operation"
     assert admin.patch(f"{API}/alerts/{a['id']}", json={"status": "resolved"}).status_code == 422
     r = admin.patch(f"{API}/alerts/{a['id']}", json={"status": "resolved", "note": "Planned clean-up, ticket OPS-12"})
-    assert r.status_code == 200 and r.json()["notes"][0]["by"] == "admin@example.com"
+    assert r.status_code == 200 and r.json()["notes"][0]["by"] == "local"
     ov = admin.get(f"{API}/overview").json()
     assert ov["open_alerts"]["high"] == 0 and len(ov["frameworks"]) == 3

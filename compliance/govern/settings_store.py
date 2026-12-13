@@ -18,8 +18,19 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "timezone": "Asia/Brunei",
         "base_url": "",  # link target in Teams messages, e.g. https://maf.internal
         "realtime_critical": True,  # post each new critical alert as it's raised
+        # One weekly card per report; each can have its own webhook (else the default one).
+        "reports": {"gitlab": {"enabled": True, "lang": "zh"},
+                    "m365": {"enabled": True, "lang": "en"},
+                    "purview": {"enabled": True, "lang": "en"}},
     },
-    "report_state": {"last_sent_at": None, "last_error": ""},
+    "report_state": {"last_sent_at": None, "last_error": "", "reports": {}},
+    # Owners and priority overrides for posture items; see govern/engine/triage.py.
+    "triage": {
+        "people": [{"id": "admin", "name": "", "title": "管理员"}, {"id": "dev", "name": "", "title": "研发负责人"},
+                   {"id": "m365", "name": "", "title": "M365 security"},
+                   {"id": "purview", "name": "", "title": "Data protection"}],
+        "items": {},
+    },
 }
 
 

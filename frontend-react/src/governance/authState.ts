@@ -4,10 +4,8 @@ import type { GovUser, Role } from '../types/governance'
 export interface GovAuth {
   user: GovUser | null
   checking: boolean
-  /** Set when the service itself couldn't be reached (not merely "signed out"). */
+  /** Set when the service couldn't be reached. */
   unreachable: string | null
-  signIn: (email: string, password: string) => Promise<void>
-  signOut: () => Promise<void>
   can: (role: Role) => boolean
   refresh: () => Promise<void>
 }

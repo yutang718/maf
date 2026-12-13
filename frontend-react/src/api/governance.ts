@@ -2,7 +2,7 @@ import apiClient from './client'
 import type {
   AlertItem, AlertStatus, AuditLogEntry, CheckCatalogEntry, CheckResult, ConnectorInfo, ConnectorType, ControlDetail,
   EvidenceItem, FindingItem, FrameworkDetail, FrameworkSummary, GovUser, NotifySettings, Overview, PostureSummary,
-  RiskExceptionItem, Role, SlaMetrics,
+  ReportKey, RiskExceptionItem, SlaMetrics, TriageSettings,
 } from '../types/governance'
 
 const base = '/governance'
@@ -13,9 +13,6 @@ const send = async <T,>(method: 'post' | 'put' | 'patch' | 'delete', path: strin
 
 export const govApi = {
   me: () => get<GovUser>('/auth/me'),
-  login: (email: string, password: string) => send<GovUser>('post', '/auth/login', { email, password }),
-  logout: () => send<void>('post', '/auth/logout'),
-  changePassword: (current: string, next: string) => send<void>('post', '/auth/password', { current, new: next }),
 
   overview: () => get<Overview>('/overview'),
   frameworks: () => get<FrameworkSummary[]>('/frameworks'),
@@ -65,15 +62,14 @@ export const govApi = {
     get<{ total: number; items: FindingItem[] }>(`/posture/checks/${encodeURIComponent(checkId)}/findings`, params),
   slaMetrics: () => get<SlaMetrics>('/posture/sla'),
   notifySettings: () => get<NotifySettings>('/settings/notify'),
-  saveNotify: (body: Partial<NotifySettings> & { teams_webhook?: string }) => send<NotifySettings>('put', '/settings/notify', body),
-  testNotify: () => send<{ ok: boolean; message: string }>('post', '/settings/notify/test'),
+  saveNotify: (body: Partial<Omit<NotifySettings, 'webhooks_set' | 'state'>> & { teams_webhook?: string; webhooks?: Partial<Record<ReportKey, string>> }) =>
+    send<NotifySettings>('put', '/settings/notify', body),
+  testNotify: (report: ReportKey) => send<{ ok: boolean; message: string }>('post', `/settings/notify/test?report=${report}`),
+  triageSettings: () => get<TriageSettings>('/settings/triage'),
+  saveTriage: (body: Pick<TriageSettings, 'people' | 'items'>) => send<TriageSettings>('put', '/settings/triage', body),
   slaSettings: () => get<Record<string, number>>('/settings/sla'),
   saveSla: (body: Record<string, number>) => send<Record<string, number>>('put', '/settings/sla', body),
 
-  users: () => get<GovUser[]>('/users'),
-  createUser: (body: { email: string; name: string; role: Role; password: string }) => send<GovUser>('post', '/users', body),
-  updateUser: (id: number, body: Partial<{ name: string; role: Role; active: boolean; password: string }>) =>
-    send<GovUser>('patch', `/users/${id}`, body),
   auditLog: (params: { offset?: number; limit?: number; action?: string }) =>
     get<{ total: number; items: AuditLogEntry[] }>('/audit-log', params),
 }

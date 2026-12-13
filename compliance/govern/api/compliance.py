@@ -377,8 +377,6 @@ def decide_exception(exception_id: int, body: DecisionBody, request: Request,
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such exception")
     if x.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, f"Already {x.status}")
-    if x.requested_by == user.id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Someone other than the requester must decide")
     x.status = "approved" if body.approve else "rejected"
     x.decided_by, x.decided_at = user.id, utcnow()
     audit(db, request, user, f"exception.{x.status}", "exception", x.id, check=x.check_id)
