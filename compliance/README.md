@@ -49,8 +49,8 @@ before.
 | `governance-worker` | `python -m govern.worker`. Runs connectors when they're due or someone presses "Run now". |
 | `governance-db` | PostgreSQL 16 |
 
-On first start, `GOVERN_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` creates the first
-admin. After that, manage users under **Governance → Administration**.
+There is no sign-in: the service is meant to run on your own machine, and every
+request acts as one built-in local admin. Don't expose port 8100 to a network.
 
 ### Local development
 
@@ -59,8 +59,7 @@ cd compliance
 uv venv -p 3.11 .venv && uv pip install -p .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest -q
 # API with SQLite and the worker in-process:
-GOVERN_DATABASE_URL=sqlite:///./govern.db GOVERN_INLINE_WORKER=true GOVERN_COOKIE_SECURE=false \
-GOVERN_MASTER_KEY=... GOVERN_JWT_SECRET=... GOVERN_BOOTSTRAP_ADMIN_EMAIL=... GOVERN_BOOTSTRAP_ADMIN_PASSWORD=... \
+GOVERN_DATABASE_URL=sqlite:///./govern.db GOVERN_INLINE_WORKER=true GOVERN_MASTER_KEY=... \
   .venv/bin/uvicorn govern.main:app --port 8100
 # Optional: demo data from the test fixtures (dev databases only)
 .venv/bin/python scripts/seed_demo.py
@@ -87,6 +86,11 @@ cover is recorded as *unavailable* and its checks show "Not available", never "P
   `gitlab-ci-token` (CI jobs) is excluded by default.
 - Version currency is compared with gitlab.com release tags (needs outbound
   HTTPS; can be turned off).
+- **GitLab CE** has no audit events API. Privilege grants (Maintainer, Owner,
+  instance admin) are then found by comparing each collection's memberships
+  with the previous one's, so they're dated to the collection that saw them,
+  at most one collection interval late. Merge-request approval rules and
+  token-lifetime limits are Premium features; on CE they're reported, not enforceable.
 
 ### Microsoft 365
 
@@ -144,15 +148,13 @@ connector.collect() ─→ facts (snapshots) ─→ checks ─→ check_results 
 
 ## Security model
 
-- Separate accounts from MAF. Roles: viewer < auditor < admin. bcrypt
-  passwords, at least 12 characters; lockout after 5 failures; session in an
-  httpOnly, SameSite=Strict cookie.
+- No accounts or sign-in: it runs locally and every request acts as one
+  built-in admin (`local`). Keep it bound to your machine.
 - Connector credentials are encrypted with `GOVERN_MASTER_KEY` (Fernet). They
   can be replaced but never read back through the API. Losing the key means
   re-entering every credential.
-- Risk exceptions need an admin other than the requester, and expire within 365
-  days. Closing an alert needs a note.
-- An append-only platform audit log records sign-ins, configuration changes,
+- Risk exceptions expire within 365 days. Closing an alert needs a note.
+- An append-only platform audit log records configuration changes,
   evidence uploads, downloads and deletions, decisions, and report exports.
 - Evidence files are stored under random names with a SHA-256 fingerprint and
   served only as downloads. Only allow-listed file types are accepted.

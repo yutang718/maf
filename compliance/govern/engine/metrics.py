@@ -10,6 +10,7 @@ from govern.catalog.loader import posture
 from govern.checks.base import load_all as load_checks
 from govern.engine.evaluate import latest_results
 from govern.engine.findings import due_at, is_overdue
+from govern.engine.triage import resolve as resolve_triage, settings as triage_settings
 from govern.models import Alert, CheckResult, Connector, Finding
 from govern.rules.base import load_all as load_rules
 from govern.settings_store import get as get_setting
@@ -24,6 +25,7 @@ def posture_summary(db: Session, days: int = 7) -> dict:
     now = utcnow()
     since = now - timedelta(days=days)
     sla = get_setting(db, "sla")
+    triage = triage_settings(db)
     checks, rules = load_checks(), load_rules()
     enabled = {c.id for c in db.scalars(select(Connector).where(Connector.enabled.is_(True)))}
 
@@ -74,13 +76,15 @@ def posture_summary(db: Session, days: int = 7) -> dict:
                     "open_by_severity": dict(Counter(a.severity for a in open_a)),
                     "new": sum(1 for a in al if a.created_at >= since), "resolved": 0, "oldest_days": None,
                 }
+            entry["default_owner"] = it.owner
+            entry.update(resolve_triage(it.code, it.owner, entry["severity"], triage))
             items.append(entry)
             totals[entry["status"]] += 1
             totals["open"] += entry["open"]
             totals["overdue"] += entry["overdue"]
             totals["new"] += entry["new"]
             totals["resolved"] += entry["resolved"]
-        domains.append({"id": d.id, "source": d.source, "name": d.name, "items": items,
+        domains.append({"id": d.id, "source": d.source, "report": d.report, "name": d.name, "items": items,
                         "failing": sum(1 for i in items if i["status"] == "fail"),
                         "open": sum(i["open"] for i in items), "overdue": sum(i["overdue"] for i in items)})
     return {"period_days": days, "domains": domains, "totals": dict(totals), "sla": sla}

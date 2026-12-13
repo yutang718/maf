@@ -309,25 +309,54 @@ def test_posture_api_and_settings(admin, db_url):
     assert "workflows/abc" not in admin.get(f"{API}/settings/notify").text
 
 
-def test_weekly_report_schedule_and_card(db):
+def test_weekly_reports_schedule_and_routing(db):
     from govern import notify
     from govern.settings_store import put, put_secret
     put(db, "report", {"enabled": True, "weekday": 1, "hour": 9, "timezone": "Asia/Brunei",
                        "base_url": "https://maf.evyd.com"})
-    put_secret(db, notify.SECRET_KEY, {"teams_webhook": "https://example.logic.azure.com/x"})
+    put_secret(db, notify.SECRET_KEY, {"teams_webhook": "https://example.logic.azure.com/default",
+                                       "teams_webhook_purview": "https://example.logic.azure.com/purview"})
+    db.add_all([Connector(kind="gitlab", name="g", config={}), Connector(kind="m365", name="m", config={})])
     db.commit()
     sent = []
-    transport = httpx.MockTransport(lambda req: sent.append(json.loads(req.content)) or httpx.Response(202))
-    # Monday 2026-10-19 09:00 Brunei = 01:00 UTC. At 02:00 UTC it's due; sending twice doesn't repeat.
+    transport = httpx.MockTransport(lambda req: sent.append((str(req.url), json.loads(req.content)))
+                                    or httpx.Response(202))
+    # Monday 2026-10-19 09:00 Brunei = 01:00 UTC. At 02:00 UTC all three are due; sending twice doesn't repeat.
     from datetime import datetime, timezone
     monday = datetime(2026, 10, 19, 2, 0, tzinfo=timezone.utc)
     assert notify.last_slot({"weekday": 1, "hour": 9, "timezone": "Asia/Brunei"}, monday) == \
         datetime(2026, 10, 19, 1, 0, tzinfo=timezone.utc)
     assert notify.send_weekly_if_due(db, monday, transport) is True
-    assert notify.send_weekly_if_due(db, monday + timedelta(hours=3), transport) is False
-    assert notify.send_weekly_if_due(db, monday + timedelta(days=7), transport) is True
-    card = sent[0]["attachments"][0]["content"]
+    titles = {c["attachments"][0]["content"]["body"][0]["text"]: url for url, c in sent}
+    assert titles == {"GitLab 安全检查周报": "https://example.logic.azure.com/default",
+                      "Microsoft 365 weekly security check": "https://example.logic.azure.com/default",
+                      "Purview weekly data protection check": "https://example.logic.azure.com/purview"}
+    card = sent[0][1]["attachments"][0]["content"]
     assert card["type"] == "AdaptiveCard" and card["actions"][0]["url"] == "https://maf.evyd.com/governance"
+    assert notify.send_weekly_if_due(db, monday + timedelta(hours=3), transport) is False and len(sent) == 3
+
+    # A report can be switched off on its own; the rest still go next week.
+    put(db, "report", {"reports": {**notify.get_setting(db, "report")["reports"],
+                                   "gitlab": {"enabled": False, "lang": "zh"}}})
+    db.commit()
+    assert notify.send_weekly_if_due(db, monday + timedelta(days=7), transport) is True
+    assert len(sent) == 5 and "GitLab" not in json.dumps(sent[3:], ensure_ascii=False)
+
+
+def test_notify_settings_per_report(admin):
+    API = "/api/v1/governance"
+    r = admin.put(f"{API}/settings/notify", json={
+        "reports": {"m365": {"lang": "en", "enabled": True}},
+        "webhooks": {"m365": "https://example.logic.azure.com/m365"}})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["reports"]["m365"]["lang"] == "en" and j["reports"]["gitlab"]["lang"] == "zh"
+    assert j["webhooks_set"] == {"gitlab": False, "m365": True, "purview": False} and j["webhook_set"] is False
+    assert "example.logic" not in admin.get(f"{API}/settings/notify").text
+    assert admin.put(f"{API}/settings/notify", json={"reports": {"m365": {"lang": "fr"}}}).status_code == 422
+    assert admin.put(f"{API}/settings/notify", json={"webhooks": {"m365": "http://x"}}).status_code == 422
+    assert admin.post(f"{API}/settings/notify/test?report=gitlab").status_code == 409  # no webhook for it yet
+    assert admin.post(f"{API}/settings/notify/test?report=nope").status_code == 404
 
 
 def test_critical_alerts_are_pushed(db):
@@ -378,3 +407,85 @@ def test_missing_licence_reported_as_400_is_unavailable():
     assert "entra.pim_active" in c.unavailable and "entra.pim_active" not in c.errors
     r = grade("m365", c.facts)["m365.permanent_privileged_roles"]
     assert r.status in ("pass", "fail") and "PIM not available" in r.params["pim_note"]
+
+
+def test_ce_privilege_grants_found_by_comparing_collections(db):
+    gitlab = Connector(kind="gitlab", name="g", config={})
+    db.add(gitlab)
+    db.commit()
+    first, _ = gitlab_collect()
+    assert "memberships" in first.cursor and not any(e.kind == "gitlab.membership" for e in first.events)
+    run_connector(db, gitlab.id, lambda row: Fake(first))
+
+    routes = fs.gitlab_routes()
+    routes["/api/v4/groups/101/members"] = [{"username": "alice", "access_level": 50, "state": "active"}]  # 40 -> 50
+    routes["/api/v4/users"] = [{**u, "is_admin": True} if u["username"] == "vendor-x" else u
+                               for u in routes["/api/v4/users"]]
+    transport, _ = router(routes)
+    db.refresh(gitlab)
+    second = GitLabConnector({"base_url": "https://gitlab.evyd.com"}, {"token": "t"}, gitlab.cursor,
+                             transport=transport, sleep=lambda s: None).collect()
+    grants = {(e.data["where"], e.data["username"], e.data["role"]) for e in second.events if e.kind == "gitlab.membership"}
+    assert grants == {("evyd/platform", "alice", "Owner"), ("", "vendor-x", "admin")}
+    run_connector(db, gitlab.id, lambda row: Fake(second))
+    alerts = {a.severity: a.title for a in db.scalars(select(Alert).where(Alert.rule_id == "gitlab.risky_operation"))}
+    assert "Instance administrator granted: vendor-x" in alerts["critical"]
+    assert "Owner access granted to alice on evyd/platform (was Maintainer)" in alerts["high"]
+
+
+def test_weekly_card_by_owner_and_priority(admin, db_url):
+    from govern import notify
+    from govern.db import session_scope
+    API = "/api/v1/governance"
+    people = [{"id": "admin", "name": "徐培喜", "title": "管理员", "email": "Peixi.Xu@evydtech.com"},
+              {"id": "dev", "name": "韩艮飞", "title": "研发负责人"}]
+    assert admin.put(f"{API}/settings/triage", json={"people": [{**people[1], "email": "not-an-email"}], "items": {}}
+                     ).status_code == 422
+    assert admin.put(f"{API}/settings/triage", json={"people": people, "items": {"GL-ID-01": {"owner": "nobody"}}}
+                     ).status_code == 422
+    assert admin.put(f"{API}/settings/triage", json={"people": people, "items": {"GL-ID-01": {"priority": "urgent"}}}
+                     ).status_code == 422
+    r = admin.put(f"{API}/settings/triage", json={"people": people, "items": {
+        "GL-ID-07": {"priority": "low", "note": "GitLab 仅公司内网可访问"}, "GL-ID-05": {"owner": "dev"}}})
+    assert r.status_code == 200 and r.json()["items"]["GL-ID-07"]["priority"] == "low"
+    assert {c["code"]: c["owner"] for c in r.json()["catalog"]}["GL-DX-06"] == "dev"
+
+    with session_scope() as db:
+        m365, c = Connector(kind="m365", name="M365", config={}), Connector(kind="gitlab", name="GitLab", config={})
+        db.add_all([m365, c])
+        db.commit()
+        run_connector(db, m365.id, lambda row: Fake(Collected(facts=ENTRA_FACTS["m365"])))
+        collected, _ = gitlab_collect()
+        run_connector(db, c.id, lambda row: Fake(collected))
+        cards = notify.weekly_cards(db, "gitlab", "zh")
+        m365 = json.dumps(notify.weekly_cards(db, "m365", "en"), ensure_ascii=False)
+    assert "Microsoft 365 weekly security check" in m365 and "GL-" not in m365
+    assert not any("\u4e00" <= ch <= "\u9fff" for ch in m365)
+    items = {i["code"]: i for d in admin.get(f"{API}/posture").json()["domains"] for i in d["items"]}
+    assert items["GL-ID-07"]["priority"] == "low" and items["GL-ID-07"]["severity"] == "high"
+    assert items["GL-ID-05"]["owner_name"] == "韩艮飞" and items["GL-ID-01"]["owner_name"] == "徐培喜"
+    failing = {code for code, i in items.items() if i["status"] == "fail"}
+    assert "GL-ID-07" in failing and "GL-DX-06" in failing
+
+    # A summary, then one card per owner; every message fits in Teams.
+    assert all(notify._size(c) <= notify.MAX_CARD_BYTES for c in cards)
+    summary, admin_card, dev_card = cards
+    assert summary["body"][0]["text"] == "GitLab 安全检查周报" and "entities" not in summary["msteams"]
+    text = lambda c: json.dumps(c, ensure_ascii=False)  # noqa: E731
+    # The owner with an email is @mentioned; the one without is just named.
+    assert "👤 <at>徐培喜</at> · 管理员" in admin_card["body"][1]["text"]
+    assert admin_card["msteams"]["entities"] == [{"type": "mention", "text": "<at>徐培喜</at>",
+                                                  "mentioned": {"id": "peixi.xu@evydtech.com", "name": "徐培喜"}}]
+    assert "👤 韩艮飞 · 研发负责人" in dev_card["body"][1]["text"] and "entities" not in dev_card["msteams"]
+    assert "GL-ID-01" in text(admin_card) and "GL-DX-06" in text(dev_card) and "GL-DX-06" not in text(admin_card)
+    assert "已从高调为低：GitLab 仅公司内网可访问" in text(cards)
+    # Items run worst-first, and each one's affected people and projects open with "Show details".
+    order = {p: n for n, p in enumerate(["严重", "高", "中", "低"])}
+    for card in (admin_card, dev_card):
+        blocks = [b for b in card["body"] if b.get("type") == "Container"]
+        ranks = [order[b["items"][0]["columns"][0]["items"][0]["text"]] for b in blocks]
+        assert ranks and ranks == sorted(ranks)
+    leavers = next(b for b in admin_card["body"] if "GL-ID-01" in text(b))
+    toggle, detail = leavers["items"][-2], leavers["items"][-1]
+    assert toggle["actions"][0]["targetElements"] == [detail["id"]] and detail["isVisible"] is False
+    assert "carol" in text(detail) and "账号" in detail["items"][0]["text"]

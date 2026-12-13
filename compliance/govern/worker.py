@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from govern.config import get_settings
 from govern.db import new_session
-from govern.engine.collector import run_connector
+from govern.engine.collector import STALE_RUN, run_connector
 from govern.log import get_logger
 from govern.models import Connector
 from govern.timeutil import utcnow
@@ -23,7 +23,9 @@ def due_connectors() -> list[int]:
     now = utcnow()
     with new_session() as db:
         due = []
-        for c in db.scalars(select(Connector).where(Connector.enabled.is_(True), Connector.running_since.is_(None))):
+        # A run whose worker died (e.g. a container restart) leaves running_since set; reclaim it once stale.
+        free = Connector.running_since.is_(None) | (Connector.running_since < now - STALE_RUN)
+        for c in db.scalars(select(Connector).where(Connector.enabled.is_(True), free)):
             if c.run_requested or c.last_run_at is None or c.last_run_at + timedelta(minutes=c.schedule_minutes) <= now:
                 due.append(c.id)
         return due

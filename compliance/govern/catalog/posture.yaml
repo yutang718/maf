@@ -1,10 +1,16 @@
 # Security-check catalogue: what the posture page shows, in order, with the codes
 # used in reports. `check` = automated check; `rule` = alert rule whose open
 # alerts are the findings. `sla: true` = the check passes or fails on finding age
-# (remediation SLA), not on whether anything is open.
+# (remediation SLA), not on whether anything is open. `owner` = who fixes it by
+# default, on a domain or an item: admin (platform administrator, the default),
+# dev (engineering lead, for project-level settings), m365 (Microsoft 365
+# security) or purview (data protection). `report` = which weekly report the
+# domain belongs to (default: its source). Settings → Owners and priority
+# overrides the owner and priority.
 domains:
   - id: gitlab_identity
     source: gitlab
+    report: gitlab
     name: {en: "GitLab · Accounts and identity", zh: "GitLab · 账号与身份"}
     items:
       - {code: GL-ID-01, check: gitlab.leavers}
@@ -16,42 +22,48 @@ domains:
       - {code: GL-ID-07, check: gitlab.signup}
   - id: gitlab_privilege
     source: gitlab
+    report: gitlab
     name: {en: "GitLab · Privileges", zh: "GitLab · 权限分配"}
     items:
       - {code: GL-PR-01, check: gitlab.instance_admins}
-      - {code: GL-PR-02, check: gitlab.maintainer_sprawl}
-      - {code: GL-PR-03, check: gitlab.direct_project_members}
-      - {code: GL-PR-04, check: gitlab.external_member_expiry}
+      - {code: GL-PR-02, check: gitlab.maintainer_sprawl, owner: dev}
+      - {code: GL-PR-03, check: gitlab.direct_project_members, owner: dev}
+      - {code: GL-PR-04, check: gitlab.external_member_expiry, owner: dev}
       - {code: GL-PR-05, check: gitlab.blast_radius}
       - {code: GL-PR-06, rule: gitlab.risky_operation}
   - id: gitlab_secrets
     source: gitlab
+    report: gitlab
     name: {en: "GitLab · Tokens, keys and secrets", zh: "GitLab · 令牌与密钥"}
     items:
       - {code: GL-TK-01, check: gitlab.risky_tokens}
       - {code: GL-TK-02, check: gitlab.idle_tokens}
       - {code: GL-TK-03, check: gitlab.weak_ssh_keys}
-      - {code: GL-TK-04, check: gitlab.ci_secret_variables}
-      - {code: GL-TK-05, check: gitlab.writable_deploy_keys}
+      - {code: GL-TK-04, check: gitlab.ci_secret_variables, owner: dev}
+      - {code: GL-TK-05, check: gitlab.writable_deploy_keys, owner: dev}
   - id: gitlab_exfil
     source: gitlab
+    report: gitlab
     name: {en: "GitLab · Data exfiltration", zh: "GitLab · 数据外流"}
     items:
       - {code: GL-DX-01, rule: gitlab.bulk_download}
       - {code: GL-DX-02, rule: gitlab.project_export}
-      - {code: GL-DX-03, check: gitlab.external_mirrors}
-      - {code: GL-DX-04, check: gitlab.personal_forks}
+      - {code: GL-DX-03, check: gitlab.external_mirrors, owner: dev}
+      - {code: GL-DX-04, check: gitlab.personal_forks, owner: dev}
       - {code: GL-DX-05, check: gitlab.leaver_activity}
-      - {code: GL-DX-06, check: gitlab.project_visibility}
+      - {code: GL-DX-06, check: gitlab.project_visibility, owner: dev}
   - id: gitlab_platform
     source: gitlab
+    report: gitlab
     name: {en: "GitLab · Platform and code protection", zh: "GitLab · 平台与代码保护"}
     items:
       - {code: GL-PL-01, check: gitlab.version_patch}
       - {code: GL-PL-02, check: gitlab.audit_log}
-      - {code: GL-PL-03, check: gitlab.branch_protection}
+      - {code: GL-PL-03, check: gitlab.branch_protection, owner: dev}
   - id: vuln
     source: m365
+    report: m365
+    owner: m365
     name: {en: "Defender · Vulnerability management", zh: "Defender · 漏洞管理"}
     items:
       - {code: VM-01, check: m365.vuln_sla, sla: true}
@@ -60,6 +72,8 @@ domains:
       - {code: VM-05, check: m365.defender_exposure}
   - id: endpoint
     source: m365
+    report: m365
+    owner: m365
     name: {en: "Defender · Endpoint risk", zh: "Defender · 终端风险"}
     items:
       - {code: EP-01, check: m365.mde_onboarding_gap}
@@ -74,6 +88,8 @@ domains:
       - {code: EP-10, check: m365.stale_devices}
   - id: dlp
     source: m365
+    report: purview
+    owner: purview
     name: {en: "Purview · Data loss", zh: "Purview · 数据泄露"}
     items:
       - {code: DP-01, check: m365.dlp_alert_sla, sla: true}
@@ -86,6 +102,8 @@ domains:
       - {code: DP-08, check: m365.forwarding_alerts}
   - id: m365_identity
     source: m365
+    report: m365
+    owner: m365
     name: {en: "Entra ID · Identity", zh: "Entra ID · 身份"}
     items:
       - {code: ID-01, check: m365.ca_require_mfa}

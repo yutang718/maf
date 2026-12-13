@@ -24,6 +24,9 @@ from govern.timeutil import iso, parse_time, utcnow
 
 AUDIT_LOOKBACK_DAYS = 7
 OWNER, MAINTAINER, DEVELOPER = 50, 40, 30
+ADMIN_LEVEL = 100  # above Owner, for the membership comparison
+LEVEL_NAMES = {10: "Guest", 15: "Planner", 20: "Reporter", 30: "Developer", 40: "Maintainer", 50: "Owner",
+               100: "admin"}
 PARALLEL = 8
 UPSTREAM_TAGS = "https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab/repository/tags"
 
@@ -138,12 +141,51 @@ class GitLabConnector(Connector):
             c.gather("gitlab.branch_protection", lambda: self._each(projects, lambda p: [self._protection(p)]))
             c.gather("gitlab.ci_variables", lambda: self._ci_variables(projects, groups or []))
         c.gather("gitlab.deploy_keys", self._deploy_keys)
+        self._privilege_changes(c)
         if self.config["check_upstream_version"] and version:
             c.gather("gitlab.upstream", lambda: self._upstream(version.get("version", "")))
         else:
             c.unavailable["gitlab.upstream"] = "Comparison with gitlab.com releases is turned off"
         self._audit_events(c)
         return c
+
+    def _privilege_changes(self, c: Collected) -> None:
+        """Raise events for access granted since the last collection.
+
+        GitLab CE has no audit events API, so grants of Maintainer, Owner or
+        instance admin are found by comparing this collection's memberships with
+        the previous one's. The change is dated to when it was detected.
+        """
+        groups, projects, users = (c.facts.get(k) for k in
+                                   ("gitlab.group_members", "gitlab.project_members", "gitlab.users"))
+        if groups is None or projects is None or users is None:
+            return  # incomplete data: keep the previous baseline
+        current: dict[str, int] = {}
+        for m in groups:
+            current[f"group|{m['group']}|{m['username']}"] = m["access_level"] or 0
+        for m in projects:
+            current[f"project|{m['project']}|{m['username']}"] = m["access_level"] or 0
+        for u in users:
+            if u["is_admin"] and u["state"] == "active":
+                current[f"admin||{u['username']}"] = ADMIN_LEVEL
+        previous = self.cursor.get("memberships")
+        c.cursor["memberships"] = current
+        if previous is None:
+            return  # first collection: this is the baseline
+        now = utcnow()
+        for key, level in current.items():
+            before = previous.get(key, 0)
+            if level <= before or level < MAINTAINER:
+                continue
+            scope, where, username = key.split("|", 2)
+            role = "admin" if scope == "admin" else LEVEL_NAMES.get(level, str(level))
+            c.events.append(EventRecord(
+                kind="gitlab.membership", external_id=f"grant:{key}:{before}->{level}:{now.date()}",
+                occurred_at=now, actor="", action="admin.granted" if scope == "admin" else "access.granted",
+                target=username,
+                data={"scope": scope, "where": where, "username": username, "role": role,
+                      "previous": LEVEL_NAMES.get(before, "none") if before else "none",
+                      "detected": "between collections"}))
 
     def _keys(self, u: dict) -> list[dict]:
         out = []
@@ -248,7 +290,10 @@ class GitLabConnector(Connector):
                               "change", "from", "to", "custom_message", "target_type", "target_details",
                               "ip_address", "entity_path", "add", "remove", "as") if k in details}}))
         except SourceUnavailable as err:
-            c.unavailable["audit.events"] = f"audit events not available (needs Premium and an admin token): {err}"
+            edition = "" if (c.facts.get("gitlab.version") or {}).get("version", "").endswith("-ee") else \
+                "GitLab CE has no audit events API; privilege changes are tracked by comparing memberships " \
+                "between collections, and downloads through log ingestion. "
+            c.unavailable["audit.events"] = f"{edition}audit events not available (needs Premium and an admin token): {err}"
             return
         except Exception as err:
             c.errors["audit.events"] = f"{type(err).__name__}: {err}"
